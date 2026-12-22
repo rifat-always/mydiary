@@ -1,0 +1,55 @@
+name: Build APK from zip
+
+# Upload a project .zip (for example MyDiary.zip) to the repo and this builds
+# an APK from it and puts the APK in a GitHub Release.
+
+on:
+  push:
+    paths:
+      - '**.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Unpack the zip
+        run: |
+          Z=$(git diff --name-only --diff-filter=AM HEAD~1 HEAD -- '*.zip' 2>/dev/null | head -1 || true)
+          if [ -z "$Z" ]; then Z=$(ls *.zip 2>/dev/null | head -1 || true); fi
+          if [ -z "$Z" ]; then echo "No .zip file found in the repo."; exit 1; fi
+          echo "Using $Z"
+          mkdir -p /tmp/src
+          unzip -q "$Z" -d /tmp/src
+          S=$(find /tmp/src -name settings.gradle | head -1)
+          if [ -z "$S" ]; then echo "settings.gradle not found inside the zip."; exit 1; fi
+          echo "PROJ=$(dirname "$S")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build release APK
+        working-directory: ${{ env.PROJ }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$PROJ/app/build/outputs/apk/release/app-release.apk" "MyDiary-v${{ github.run_number }}.apk"
+          gh release create "v${{ github.run_number }}" "MyDiary-v${{ github.run_number }}.apk" \
+            --title "My Diary v${{ github.run_number }}" \
+            --notes "Install the APK on your Android phone."
